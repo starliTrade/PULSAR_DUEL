@@ -1,0 +1,24 @@
+{
+  "name": "spark-duel",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Spark Duel (دوئل جرقه) — 1v1 decision-skill duels. Server-authoritative, audited-first.",
+  "license": "MIT",
+  "workspaces": [
+    "web",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "dev:server": "npm run dev -w server",
+    "build": "npm run build -w web && npm run build -w server",
+    "test": "npm run test -w web && npm run test -w server",
+    "typecheck": "npm run typecheck -w web && npm run typecheck -w server"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "ws": "8.23.3"
+  }
+}
