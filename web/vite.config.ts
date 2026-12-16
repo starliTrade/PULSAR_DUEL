@@ -12,7 +12,10 @@ export default defineConfig(() => {
     server: {
       port: 3000,
       strictPort: true,
-      host: '0.0.0.0',
+      // Dual-stack bind: '::' accepts IPv6 AND IPv4-mapped clients. A proxy
+      // that dials `localhost` (→ ::1 first) gets connection-refused → 502
+      // when the server listens on 0.0.0.0 only.
+      host: '::',
       // Dev-server host allowlist (DNS-rebinding guard). A proxied Arena
       // preview needs its own host: set VITE_ALLOWED_HOSTS=comma,separated
       // or VITE_ALLOWED_HOSTS='*' to allow any host knowingly.

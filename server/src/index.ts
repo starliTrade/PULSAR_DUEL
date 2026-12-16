@@ -10,7 +10,9 @@ import { createServer } from 'node:http';
 import { handleRequest } from './router.js';
 
 const PORT = Number(process.env.PORT || 8787);
-const HOST = process.env.HOST || '0.0.0.0';
+// Dual-stack by default: a proxy dialing localhost via ::1 must not get
+// connection-refused (the IPv4-only 0.0.0.0 bind caused exactly that).
+const HOST = process.env.HOST || '::';
 
 const server = createServer((req, res) => {
   const result = handleRequest(req.method || 'GET', req.url || '/');
