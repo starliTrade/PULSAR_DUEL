@@ -15,7 +15,16 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '::';
 
 const server = createServer((req, res) => {
-  const result = handleRequest(req.method || 'GET', req.url || '/');
+  // Read JSON bodies for POST (pilot routes); cap to keep the server bounded.
+  const chunks: Buffer[] = [];
+  let size = 0;
+  req.on('data', (c: Buffer) => {
+    size += c.length;
+    if (size <= 64 * 1024) chunks.push(c);
+  });
+  req.on('end', () => {
+    const rawBody = chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined;
+    const result = handleRequest(req.method || 'GET', req.url || '/', rawBody);
 
   const headers: Record<string, string> = {
     'content-type': 'application/json; charset=utf-8',
@@ -26,14 +35,15 @@ const server = createServer((req, res) => {
     'access-control-allow-headers': 'content-type',
   };
 
-  if (result.status === 204) {
-    res.writeHead(204, headers);
-    res.end();
-    return;
-  }
+    if (result.status === 204) {
+      res.writeHead(204, headers);
+      res.end();
+      return;
+    }
 
-  res.writeHead(result.status, headers);
-  res.end(JSON.stringify(result.body));
+    res.writeHead(result.status, headers);
+    res.end(JSON.stringify(result.body));
+  });
 });
 
 server.listen(PORT, HOST, () => {
