@@ -1,6 +1,6 @@
 # RD-004 — شبیه‌سازی پارامتری فرمت (فاز ۳ برنامه)
 
-> وضعیت: **🟡 ۳٫۱-۳٫۴ ✅ انجام · ۳٫۵ در انتظار تأیید مالک (گیت ۳)**
+> وضعیت: **✅ تأییدشده — گیت ۳ بسته (۱۷/۱۲): کاندیداهای A و B برای فاز ۴ تأیید شد**
 > تاریخ: ۲۰۲۶-۱۲-۱۷ · اجرا: `npx tsx scripts/simulate-match.ts` · دادهٔ خام: [phase3-sim-results.json](phase3-sim-results.json)
 > مرتبط: [برنامه](../program.md) · [RD-001 §۳-§۶](RD-001-match-format.md) · [RD-003 §۲ priors](RD-003-objective-function.md)
 
