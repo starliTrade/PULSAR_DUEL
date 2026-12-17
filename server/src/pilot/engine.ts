@@ -16,7 +16,15 @@
  */
 
 import { makeRuleAndItems, type Item, type Rule } from './rules.js';
-import { logPilot } from './log.js';
+
+// Logger seam: the Node server injects the JSONL writer; the browser build
+// (GitHub Pages demo mode) injects nothing and stays silent. Engine logic
+// never touches node:* so it can run in either environment.
+type LogEntry = Record<string, unknown>;
+let engineLog: (_e: LogEntry) => void = () => {};
+export function setEngineLogger(fn: (_e: LogEntry) => void): void {
+  engineLog = fn;
+}
 
 export type Candidate = 'A' | 'B';
 export type Mode = 'solo' | 'duel';
@@ -87,7 +95,7 @@ export function createMatch(candidate: Candidate, mode: Mode, inject: boolean, n
     goldenK,
     lastResults: new Map(),
   };
-  logPilot({ ev: 'match_create', matchId: m.id, candidate, mode, rule: rule.family, ruleText: rule.text, total });
+  engineLog({ ev: 'match_create', matchId: m.id, candidate, mode, rule: rule.family, ruleText: rule.text, total });
   return m;
 }
 
@@ -101,14 +109,14 @@ export function addPlayer(m: Match, name: string, inject: boolean, now: number):
   };
   m.players.set(name, ps);
   m.order.push(name);
-  logPilot({ ev: 'player_join', matchId: m.id, player: name, injected: ps.injectedDelayMs });
+  engineLog({ ev: 'player_join', matchId: m.id, player: name, injected: ps.injectedDelayMs });
   // A duel starts only when BOTH players are present — nobody plays against
   // an empty seat, and the clock never runs before pairing.
   if (m.mode === 'duel' && m.phase === 'waiting' && m.order.length === 2) {
     m.phase = 'playing';
     m.sentAt = now;
     m.startedAt = now;
-    logPilot({ ev: 'duel_start', matchId: m.id, players: m.order });
+    engineLog({ ev: 'duel_start', matchId: m.id, players: m.order });
   }
   return ps;
 }
@@ -122,7 +130,7 @@ function recordOutcome(m: Match, p: PlayerState, itemId: number, outcome: 'corre
   else if (outcome === 'wrong') p.score -= 1;
   else p.timeouts += 1;
   m.lastResults.set(p.name, { itemId, outcome });
-  logPilot({
+  engineLog({
     ev: 'item', matchId: m.id, player: p.name, itemId, phase: m.phase,
     choice: choice ?? null, outcome, scoreAfter: p.score,
     injected: p.injectedDelayMs,
@@ -178,7 +186,7 @@ function finishRegulation(m: Match, now: number): void {
     m.phase = 'settled';
     m.settledAt = now;
     m.winner = null;
-    logPilot({ ev: 'match_end', matchId: m.id, mode: 'solo', scores: { [m.order[0]]: m.players.get(m.order[0])!.score } });
+    engineLog({ ev: 'match_end', matchId: m.id, mode: 'solo', scores: { [m.order[0]]: m.players.get(m.order[0])!.score } });
     return;
   }
   const d = diff(m);
@@ -186,12 +194,12 @@ function finishRegulation(m: Match, now: number): void {
     m.phase = 'settled';
     m.settledAt = now;
     m.winner = d > 0 ? 1 : -1;
-    logPilot({ ev: 'match_end', matchId: m.id, winner: m.winner, scores: scoresOf(m), golden: false });
+    engineLog({ ev: 'match_end', matchId: m.id, winner: m.winner, scores: scoresOf(m), golden: false });
   } else {
     m.phase = 'golden';
     m.goldenIdx = 0;
     m.sentAt = now; // golden window opens now
-    logPilot({ ev: 'golden_start', matchId: m.id, diff: d });
+    engineLog({ ev: 'golden_start', matchId: m.id, diff: d });
   }
 }
 
@@ -200,7 +208,7 @@ function finishGolden(m: Match, now: number): void {
   m.phase = 'settled';
   m.settledAt = now;
   m.winner = Math.abs(d) >= 1 ? (d > 0 ? 1 : -1) : 0;
-  logPilot({ ev: 'match_end', matchId: m.id, winner: m.winner, scores: scoresOf(m), golden: true, refund: m.winner === 0 });
+  engineLog({ ev: 'match_end', matchId: m.id, winner: m.winner, scores: scoresOf(m), golden: true, refund: m.winner === 0 });
 }
 
 function scoresOf(m: Match): Record<string, number> {

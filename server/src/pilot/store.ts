@@ -3,8 +3,11 @@
  * own audit card). Matches are pruned after 2 hours.
  */
 
-import { addPlayer, createMatch, type Candidate, type Match, type Mode } from './engine.js';
+import { addPlayer, createMatch, setEngineLogger, type Candidate, type Match, type Mode } from './engine.js';
 import { logPilot } from './log.js';
+
+// Server side: every engine event lands in the JSONL pilot log.
+setEngineLogger(logPilot);
 
 const matches = new Map<string, Match>();
 const byPlayer = new Map<string, string>(); // player -> matchId

@@ -8,6 +8,10 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: [{ find: '@', replacement: import.meta.dirname }],
+      // The pilot engine lives in server/src and imports './rules.js'
+      // (NodeNext style). Map .js → .ts so Vite can bundle it for the browser
+      // demo mode (GitHub Pages has no server).
+      extensionAlias: { '.js': ['.ts', '.js'] },
     },
     server: {
       port: 3000,

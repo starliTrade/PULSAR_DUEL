@@ -1,9 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  addPlayer as localAddPlayer,
+  createMatch as localCreateMatch,
+  snapshot as localSnapshot,
+  submitAnswer as localAnswer,
+  type Match as LocalMatch,
+} from '../../../server/src/pilot/engine';
 
 /**
  * Pilot play page (testnet, no money) — phase 4 of docs/program.md.
- * Server-authoritative: this page only renders state and forwards clicks.
- * Access: /pilot (internal test tool, Persian-only on purpose).
+ *
+ * Two transports:
+ *  - 'server': authoritative Node API (dev proxy / future hosting) — real
+ *    data, two phones, queue matching.
+ *  - 'local':  the SAME engine bundled into the page (GitHub Pages has no
+ *    server) — solo demo only, clearly labeled as NOT research data.
+ * Access: /pilot or #/pilot.
  */
 
 type Snap = {
@@ -56,11 +68,36 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
   const [snap, setSnap] = useState<Snap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [transport, setTransport] = useState<'unknown' | 'server' | 'local'>('unknown');
   const seenItem = useRef<number | null>(null);
+  const localMatch = useRef<LocalMatch | null>(null);
 
-  // Poll server state while in a match.
+  // Probe once: is the authoritative API reachable? (GitHub Pages → 404 → local)
   useEffect(() => {
-    if (!matchId || !name) return;
+    let alive = true;
+    (async () => {
+      try {
+        const r = await fetch('/api/health', { signal: AbortSignal.timeout(1500) });
+        const j = (await r.json()) as { status?: string };
+        if (alive && j?.status === 'ok') {
+          setTransport('server');
+          return;
+        }
+      } catch {
+        /* no server — fall through */
+      }
+      if (alive) setTransport('local');
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const isLocal = (id: string | null) => !!id && id.startsWith('local-');
+
+  // Poll server state while in a match (server transport).
+  useEffect(() => {
+    if (!matchId || !name || isLocal(matchId)) return;
     let alive = true;
     const tick = async () => {
       try {
@@ -85,6 +122,18 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     };
   }, [matchId, name]);
 
+  // Local transport: same engine, same clock — inside this tab.
+  useEffect(() => {
+    if (!matchId || !name || !isLocal(matchId)) return;
+    const id = window.setInterval(() => {
+      const m = localMatch.current;
+      if (!m) return;
+      const s = localSnapshot(m, name, Date.now());
+      if (!('error' in s)) setSnap(s as Snap);
+    }, 150);
+    return () => window.clearInterval(id);
+  }, [matchId, name]);
+
   // Reset per-item UI state when the item changes.
   useEffect(() => {
     if (snap && snap.itemId !== seenItem.current) {
@@ -96,50 +145,71 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
   const start = useCallback(async () => {
     const n = name.trim();
     if (n.length < 1) return setError('یک نام بنویس');
+    if (transport === 'unknown') return setError('هنوز بررسی اتصال تمام نشده');
     setError(null);
+    seenItem.current = null;
+    setSnap(null);
+
+    if (transport === 'local') {
+      if (mode === 'duel') return setError('دوئل نیاز به سرور دارد (دو گوشی) — فعلاً تک‌نفره');
+      const m = localCreateMatch(candidate, 'solo', false, Date.now());
+      localAddPlayer(m, n, false, Date.now());
+      localMatch.current = m;
+      setMatchId('local-' + m.id);
+      setScreen('game');
+      return;
+    }
+
     try {
       const res = await post<{ matchId?: string; waiting?: boolean; error?: string }>(
         '/api/pilot/queue',
         { player: n, candidate, mode, inject },
       );
       if (res.error || !res.matchId) return setError(res.error === 'already_in_match' ? 'قبلاً در مسابقه‌ای' : 'خطا در شروع');
-      seenItem.current = null;
-      setSnap(null);
       setMatchId(res.matchId);
       setScreen('game');
     } catch {
       setError('سرور در دسترس نیست');
     }
-  }, [name, candidate, mode, inject]);
+  }, [name, candidate, mode, inject, transport]);
 
   const answer = useCallback(
     async (choice: boolean) => {
       if (!snap || snap.itemId === null || snap.answered || pending) return;
       setPending(true);
       try {
-        const res = await post<{ ok?: boolean; error?: string }>('/api/pilot/answer', {
-          matchId: snap.matchId,
-          player: name,
-          itemId: snap.itemId,
-          choice,
-        });
-        if (!res.ok && res.error !== 'already_answered') setError(res.error ?? 'خطا در ارسال');
+        if (isLocal(matchId)) {
+          const m = localMatch.current;
+          if (m) localAnswer(m, name, snap.itemId, choice, Date.now());
+        } else {
+          const res = await post<{ ok?: boolean; error?: string }>('/api/pilot/answer', {
+            matchId: snap.matchId,
+            player: name,
+            itemId: snap.itemId,
+            choice,
+          });
+          if (!res.ok && res.error !== 'already_answered') setError(res.error ?? 'خطا در ارسال');
+        }
       } catch {
         setError('ارسال ناموفق — دوباره');
       } finally {
         setPending(false);
       }
     },
-    [snap, name, pending],
+    [snap, name, pending, matchId],
   );
 
   const leave = useCallback(async () => {
-    try {
-      await post('/api/pilot/leave', { player: name });
-    } catch {
-      /* ignore */
+    if (isLocal(matchId)) {
+      localMatch.current = null;
+    } else {
+      try {
+        await post('/api/pilot/leave', { player: name });
+      } catch {
+        /* ignore */
+      }
     }
-    matchId && setMatchId(null);
+    setMatchId(null);
     setSnap(null);
     setScreen('lobby');
   }, [name, matchId]);
@@ -185,7 +255,22 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
       <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center gap-5 p-6" dir="rtl">
         <div className="text-2xl font-black text-emerald-400">پایلوت تحقیق — فاز ۴</div>
         <div className="text-gray-400 text-sm max-w-md text-center">
-          تستِ موتورِ مسابقه (بدون پول). داده‌ها فقط برای تحقیق ثبت می‌شوند.
+          تستِ موتورِ مسابقه (بدون پول).
+        </div>
+        <div
+          className={`text-xs px-3 py-1.5 rounded-full border ${
+            transport === 'server'
+              ? 'border-emerald-700 text-emerald-400 bg-emerald-950/50'
+              : transport === 'local'
+                ? 'border-amber-700 text-amber-400 bg-amber-950/50'
+                : 'border-gray-700 text-gray-500'
+          }`}
+        >
+          {transport === 'server'
+            ? 'اتصال: سرور ✓ — دادهٔ تحقیق ثبت می‌شود · دوئل دوگوشی فعال'
+            : transport === 'local'
+              ? 'حالت محلی (دمو) — فقط تک‌نفره · دادهٔ تحقیق نیست'
+              : 'در حال بررسی اتصال…'}
         </div>
 
         <input
@@ -215,7 +300,9 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
             <button
               key={m}
               onClick={() => setMode(m)}
-              className={`px-4 py-3 rounded-xl border text-sm ${
+              disabled={transport === 'local' && m === 'duel'}
+              title={transport === 'local' && m === 'duel' ? 'دوئل به سرورِ زنده نیاز دارد' : undefined}
+              className={`px-4 py-3 rounded-xl border text-sm disabled:opacity-30 disabled:cursor-not-allowed ${
                 mode === m ? 'border-emerald-500 bg-emerald-500/10' : 'border-gray-800 text-gray-400'
               }`}
             >
@@ -233,9 +320,10 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
 
         <button
           onClick={start}
-          className="bg-emerald-600 hover:bg-emerald-500 px-10 py-4 rounded-xl font-bold text-lg"
+          disabled={transport === 'unknown'}
+          className="bg-emerald-600 hover:bg-emerald-500 px-10 py-4 rounded-xl font-bold text-lg disabled:opacity-40"
         >
-          شروع
+          {transport === 'unknown' ? 'صبر…' : 'شروع'}
         </button>
 
         <button onClick={() => onNavigate('/')} className="text-gray-600 text-xs mt-4">
