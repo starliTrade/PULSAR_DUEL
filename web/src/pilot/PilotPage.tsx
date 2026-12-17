@@ -5,48 +5,28 @@ import {
   snapshot as localSnapshot,
   submitAnswer as localAnswer,
   type Match as LocalMatch,
+  type Snapshot,
 } from '../../../server/src/pilot/engine';
+import { FAMILY_IDS, FAMILY_LABELS, type FamilyId, type Payload } from '../../../server/src/pilot/rules';
 
 /**
  * Pilot play page (testnet, no money) — phase 4 of docs/program.md.
  *
  * Two transports:
- *  - 'server': authoritative Node API (dev proxy / future hosting) — real
- *    data, two phones, queue matching.
+ *  - 'server': authoritative API (dev proxy / future hosting) — real data,
+ *    two phones, queue matching.
  *  - 'local':  the SAME engine bundled into the page (GitHub Pages has no
- *    server) — solo demo only, clearly labeled as NOT research data.
- * Access: /pilot or #/pilot.
+ *    server) — solo demo, labeled as NOT research data.
+ *
+ * Owner fixes (17/12): sprint result screens, living/escalating rules,
+ * 5 content families, live opponent feedback.
+ * Access: /pilot (dev) or #/pilot (GitHub Pages).
  */
 
-type Snap = {
-  matchId: string;
-  candidate: 'A' | 'B';
-  mode: 'solo' | 'duel';
-  phase: 'waiting' | 'playing' | 'golden' | 'settled';
-  ruleText: string;
-  itemId: number | null;
-  token: string | null;
-  itemIdx: number;
-  totalItems: number;
-  sprint: number;
-  sprints: number;
-  deadlineInMs: number;
-  waitingForOpponent: boolean;
-  answered: boolean;
-  scores: Record<string, number>;
-  myScore: number;
-  myTimeouts: number;
-  lastOutcome: string | null;
-  mySign: 1 | -1 | null;
-  result: null | {
-    winner: 1 | -1 | 0 | null;
-    scores: Record<string, number>;
-    refund: boolean;
-    durationMs: number;
-  };
-};
+type Snap = Snapshot;
 
 const BUDGET = 2100; // both approved candidates (RD-004)
+const SPRINT_RESULT_MS = 2200;
 const fa = (s: string | number) => String(s).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -58,21 +38,50 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return (await r.json()) as T;
 }
 
+const signed = (n: number) => (n > 0 ? `+${fa(n)}` : fa(n));
+
+function PayloadView({ payload }: { payload: Payload }) {
+  if (payload.kind === 'sequence') {
+    return (
+      <div className="text-4xl sm:text-5xl font-black tracking-tight text-center leading-relaxed">
+        {fa(payload.terms.join('، '))}، [ {fa(payload.candidate)} ]
+      </div>
+    );
+  }
+  if (payload.kind === 'pair') {
+    return (
+      <div className="flex flex-col items-center gap-3">
+        <div className="text-5xl font-black">{payload.word}</div>
+        <div className="text-7xl leading-none">{payload.arrow}</div>
+      </div>
+    );
+  }
+  if (payload.kind === 'expr') {
+    return <div className="text-6xl font-black tracking-wider text-center" dir="ltr">{fa(payload.expr)}</div>;
+  }
+  return <div className="text-7xl font-black">{fa(payload.num)}</div>;
+}
+
 export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNavigate }) => {
   const [screen, setScreen] = useState<'lobby' | 'game'>('lobby');
   const [name, setName] = useState('');
   const [candidate, setCandidate] = useState<'A' | 'B'>('A');
   const [mode, setMode] = useState<'solo' | 'duel'>('solo');
+  const [family, setFamily] = useState<FamilyId | 'random'>('random');
   const [inject, setInject] = useState(false);
   const [matchId, setMatchId] = useState<string | null>(null);
   const [snap, setSnap] = useState<Snap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [transport, setTransport] = useState<'unknown' | 'server' | 'local'>('unknown');
+  const [toast, setToast] = useState<string | null>(null);
   const seenItem = useRef<number | null>(null);
+  const toastedItem = useRef<number | null>(null);
   const localMatch = useRef<LocalMatch | null>(null);
 
-  // Probe once: is the authoritative API reachable? (GitHub Pages → 404 → local)
+  const isLocal = (id: string | null) => !!id && id.startsWith('local-');
+
+  // Probe once: is the authoritative API reachable?
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -84,7 +93,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
           return;
         }
       } catch {
-        /* no server — fall through */
+        /* no server */
       }
       if (alive) setTransport('local');
     })();
@@ -93,9 +102,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     };
   }, []);
 
-  const isLocal = (id: string | null) => !!id && id.startsWith('local-');
-
-  // Poll server state while in a match (server transport).
+  // Server transport polling.
   useEffect(() => {
     if (!matchId || !name || isLocal(matchId)) return;
     let alive = true;
@@ -111,7 +118,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
           setError(null);
         }
       } catch {
-        /* transient network error — keep polling */
+        /* transient */
       }
     };
     tick();
@@ -122,7 +129,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     };
   }, [matchId, name]);
 
-  // Local transport: same engine, same clock — inside this tab.
+  // Local transport polling (same engine, this tab).
   useEffect(() => {
     if (!matchId || !name || !isLocal(matchId)) return;
     const id = window.setInterval(() => {
@@ -134,11 +141,18 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     return () => window.clearInterval(id);
   }, [matchId, name]);
 
-  // Reset per-item UI state when the item changes.
+  // Per-item UI resets + announce toast.
   useEffect(() => {
-    if (snap && snap.itemId !== seenItem.current) {
+    if (!snap) return;
+    if (snap.itemId !== seenItem.current) {
       seenItem.current = snap.itemId;
       setPending(false);
+    }
+    if (snap.announce && snap.itemId !== toastedItem.current) {
+      toastedItem.current = snap.itemId;
+      setToast(snap.announce);
+      const t = window.setTimeout(() => setToast(null), 1900);
+      return () => window.clearTimeout(t);
     }
   }, [snap]);
 
@@ -148,11 +162,12 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     if (transport === 'unknown') return setError('هنوز بررسی اتصال تمام نشده');
     setError(null);
     seenItem.current = null;
+    toastedItem.current = null;
     setSnap(null);
 
     if (transport === 'local') {
       if (mode === 'duel') return setError('دوئل نیاز به سرور دارد (دو گوشی) — فعلاً تک‌نفره');
-      const m = localCreateMatch(candidate, 'solo', false, Date.now());
+      const m = localCreateMatch(candidate, 'solo', false, Date.now(), family);
       localAddPlayer(m, n, false, Date.now());
       localMatch.current = m;
       setMatchId('local-' + m.id);
@@ -161,17 +176,21 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     }
 
     try {
-      const res = await post<{ matchId?: string; waiting?: boolean; error?: string }>(
-        '/api/pilot/queue',
-        { player: n, candidate, mode, inject },
-      );
-      if (res.error || !res.matchId) return setError(res.error === 'already_in_match' ? 'قبلاً در مسابقه‌ای' : 'خطا در شروع');
+      const res = await post<{ matchId?: string; error?: string }>('/api/pilot/queue', {
+        player: n,
+        candidate,
+        mode,
+        inject,
+        family,
+      });
+      if (res.error || !res.matchId)
+        return setError(res.error === 'already_in_match' ? 'قبلاً در مسابقه‌ای' : 'خطا در شروع');
       setMatchId(res.matchId);
       setScreen('game');
     } catch {
       setError('سرور در دسترس نیست');
     }
-  }, [name, candidate, mode, inject, transport]);
+  }, [name, candidate, mode, inject, family, transport]);
 
   const answer = useCallback(
     async (choice: boolean) => {
@@ -211,6 +230,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
     }
     setMatchId(null);
     setSnap(null);
+    setToast(null);
     setScreen('lobby');
   }, [name, matchId]);
 
@@ -229,7 +249,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
       <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center gap-6 p-6" dir="rtl">
         <div className="text-4xl font-black">{title}</div>
         <div className="text-gray-400">
-          {fa(Math.round(r.durationMs / 1000))} ثانیه · {snap.mode === 'solo' ? '' : `کاندیدای ${snap.candidate}`}
+          {fa(Math.round(r.durationMs / 1000))} ثانیه · {FAMILY_LABELS[snap.family]}
         </div>
         <div className="bg-gray-900 rounded-2xl p-6 min-w-72">
           {Object.entries(r.scores).map(([p, s]) => (
@@ -252,11 +272,9 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
   // ---------- lobby ----------
   if (screen === 'lobby' || !snap) {
     return (
-      <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center gap-5 p-6" dir="rtl">
+      <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center gap-4 p-6" dir="rtl">
         <div className="text-2xl font-black text-emerald-400">پایلوت تحقیق — فاز ۴</div>
-        <div className="text-gray-400 text-sm max-w-md text-center">
-          تستِ موتورِ مسابقه (بدون پول).
-        </div>
+        <div className="text-gray-400 text-sm max-w-md text-center">تستِ موتورِ مسابقه (بدون پول).</div>
         <div
           className={`text-xs px-3 py-1.5 rounded-full border ${
             transport === 'server'
@@ -290,7 +308,22 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
                 candidate === c ? 'border-emerald-500 bg-emerald-500/10' : 'border-gray-800 text-gray-400'
               }`}
             >
-              {c === 'A' ? 'کاندیدای A — ۴ اسپرینت (~۸۸ ثانیه)' : 'کاندیدای B — ۳ اسپرینت (~۶۹ ثانیه)'}
+              {c === 'A' ? 'A — ۴ اسپرینت (~۸۸ ث)' : 'B — ۳ اسپرینت (~۶۹ ث)'}
+            </button>
+          ))}
+        </div>
+
+        {/* content family picker */}
+        <div className="flex flex-wrap gap-2 justify-center max-w-md">
+          {(['random', ...FAMILY_IDS] as const).map((f) => (
+            <button
+              key={f}
+              onClick={() => setFamily(f as FamilyId | 'random')}
+              className={`px-3 py-2 rounded-lg border text-xs ${
+                family === f ? 'border-emerald-500 bg-emerald-500/10 text-emerald-300' : 'border-gray-800 text-gray-400'
+              }`}
+            >
+              {f === 'random' ? '🎲 تصادفی' : FAMILY_LABELS[f as FamilyId]}
             </button>
           ))}
         </div>
@@ -306,14 +339,14 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
                 mode === m ? 'border-emerald-500 bg-emerald-500/10' : 'border-gray-800 text-gray-400'
               }`}
             >
-              {m === 'solo' ? 'تک‌نفره (تست موتور)' : 'دوئل (دو نفره)'}
+              {m === 'solo' ? 'تک‌نفره' : 'دوئل (دو نفره)'}
             </button>
           ))}
         </div>
 
         <label className="flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
           <input type="checkbox" checked={inject} onChange={(e) => setInject(e.target.checked)} />
-          تزریق تأخیر شبکه (تست عدالت E3 — ۲۰٪ بازی‌ها)
+          تزریق تأخیر شبکه (تست عدالت E3)
         </label>
 
         {error && <div className="text-red-400 text-sm">{error}</div>}
@@ -325,8 +358,7 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
         >
           {transport === 'unknown' ? 'صبر…' : 'شروع'}
         </button>
-
-        <button onClick={() => onNavigate('/')} className="text-gray-600 text-xs mt-4">
+        <button onClick={() => onNavigate('/')} className="text-gray-600 text-xs mt-2">
           انصراف
         </button>
       </div>
@@ -339,11 +371,54 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
       <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center gap-4 p-6" dir="rtl">
         <div className="text-xl">در انتظار حریف…</div>
         <div className="text-gray-500 text-sm">
-          کاندیدای {snap.candidate} · {mode === 'duel' ? 'دوئل' : ''}
+          کاندیدای {snap.candidate} · {FAMILY_LABELS[snap.family]}
         </div>
         <div className="animate-pulse text-4xl">⚔️</div>
         <button onClick={leave} className="text-red-400 text-sm mt-6">
           انصراف
+        </button>
+      </div>
+    );
+  }
+
+  // ---------- sprint result break ----------
+  if (snap.phase === 'sprint_result' && snap.sprintResult) {
+    const r = snap.sprintResult;
+    const pct = Math.max(0, Math.min(100, (r.remainingMs / SPRINT_RESULT_MS) * 100));
+    const winnerLine =
+      snap.mode === 'solo'
+        ? `امتیاز این اسپرینت: ${signed(r.deltas[name] ?? 0)}`
+        : r.winner === 0
+          ? 'اسپرینت مساوی شد'
+          : r.winner === snap.mySign
+            ? '🎉 برندهٔ اسپرینت: تو'
+            : 'برندهٔ اسپرینت: حریف';
+    return (
+      <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center gap-5 p-6" dir="rtl">
+        <div className="text-sm text-gray-500">{FAMILY_LABELS[snap.family]}</div>
+        <div className="text-3xl font-black">پایان اسپرینت {fa(r.sprint)}</div>
+        <div className="bg-gray-900 rounded-2xl p-5 min-w-64">
+          {Object.entries(r.deltas).map(([p, d]) => (
+            <div key={p} className="flex justify-between py-2 border-b border-gray-800 last:border-0 gap-8">
+              <span className={p === name ? 'text-emerald-400 font-bold' : ''}>{p}</span>
+              <span className="font-bold">{signed(d)} {r.scores[p] !== undefined && <span className="text-gray-500 font-normal">({fa(r.scores[p])})</span>}</span>
+            </div>
+          ))}
+        </div>
+        <div className={`text-xl font-black ${winnerLine.includes('تو') ? 'text-emerald-400' : 'text-gray-300'}`}>
+          {winnerLine}
+        </div>
+        {r.nextRule && (
+          <div className="bg-emerald-950/60 border border-emerald-800 rounded-xl px-4 py-3 text-center max-w-sm">
+            <div className="text-xs text-emerald-400 mb-1">قانون اسپرینت بعد</div>
+            <div className="font-bold text-emerald-100">{r.nextRule}</div>
+          </div>
+        )}
+        <div className="w-56 h-2 bg-gray-800 rounded-full overflow-hidden">
+          <div className="h-full bg-emerald-500 transition-all duration-150" style={{ width: `${pct}%` }} />
+        </div>
+        <button onClick={leave} className="text-gray-600 text-xs mt-4">
+          خروج
         </button>
       </div>
     );
@@ -360,32 +435,72 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
           ? '⏱ تایم‌آوت'
           : '';
   const oppName = Object.keys(snap.scores).find((p) => p !== name);
+  const sprintsDone = snap.phase === 'golden' ? snap.sprints : Math.floor(snap.itemIdx / (snap.totalItems / snap.sprints));
 
   return (
-    <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center p-4 gap-4" dir="rtl">
-      {/* header */}
+    <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center p-4 gap-3" dir="rtl">
+      {/* header: sprint segments + scores */}
       <div className="w-full max-w-lg flex justify-between items-center text-sm text-gray-400">
-        <span>
-          {snap.phase === 'golden' ? '🔥 طلایی' : `اسپرینت ${fa(snap.sprint)} از ${fa(snap.sprints)}`}
-        </span>
+        <div className="flex gap-1 items-center">
+          {Array.from({ length: snap.sprints }).map((_, i) => (
+            <span
+              key={i}
+              className={`w-6 h-1.5 rounded-full ${i < sprintsDone ? 'bg-emerald-500' : 'bg-gray-800'}`}
+            />
+          ))}
+          <span className="mr-2">
+            {snap.phase === 'golden' ? '🔥 طلایی' : `اسپرینت ${fa(Math.min(snap.sprints, Math.floor(snap.itemIdx / (snap.totalItems / snap.sprints)) + 1))} از ${fa(snap.sprints)}`}
+          </span>
+        </div>
         <span className="font-bold text-white text-base">
           {fa(snap.myScore)}
           {snap.mode === 'duel' && oppName ? ` — ${fa(snap.scores[oppName])}` : ''}
-          {snap.mode === 'duel' && oppName ? ` :${name}` : ''}
         </span>
       </div>
 
+      {/* live competition: marks */}
+      {snap.mode === 'duel' && (
+        <div className="w-full max-w-lg flex flex-col gap-1 text-xs">
+          {[name, oppName].filter(Boolean).map((p) => (
+            <div key={p} className="flex justify-between items-center bg-gray-900/70 rounded-lg px-3 py-1.5">
+              <span className={p === name ? 'text-emerald-400 font-bold' : 'text-gray-400'}>{p}</span>
+              <span className="tracking-widest">
+                {(snap.marks[p] ?? []).map((mk, i) => (
+                  <span
+                    key={i}
+                    className={
+                      mk === '✓' ? 'text-emerald-400' : mk === '✗' ? 'text-rose-400' : 'text-amber-400'
+                    }
+                  >
+                    {mk}{' '}
+                  </span>
+                ))}
+                {(snap.marks[p] ?? []).length === 0 && <span className="text-gray-700">—</span>}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* rule (living rule) */}
-      <div className="w-full max-w-lg bg-emerald-950/60 border border-emerald-800 rounded-2xl p-4 text-center">
-        <div className="text-xs text-emerald-400 mb-1">قانون این مسابقه</div>
-        <div className="text-lg font-black text-emerald-100">{snap.ruleText}</div>
-      </div>
+      {snap.ruleVisible ? (
+        <div className="w-full max-w-lg bg-emerald-950/60 border border-emerald-800 rounded-2xl p-3 text-center">
+          <div className="text-xs text-emerald-400 mb-1">قانون این اسپرینت</div>
+          <div className="text-lg font-black text-emerald-100">{snap.ruleText}</div>
+        </div>
+      ) : (
+        <div className="w-full max-w-lg bg-gray-900/60 border border-dashed border-gray-700 rounded-2xl p-3 text-center">
+          <div className="text-sm font-bold text-gray-400">قانون پنهان است — به یاد بیاور 👻</div>
+        </div>
+      )}
 
       {/* item */}
-      <div className="w-full max-w-lg bg-gray-900 rounded-3xl py-10 flex flex-col items-center gap-3">
-        <div className="text-7xl font-black tracking-widest select-none">
-          {snap.token ? fa(snap.token) : '…'}
-        </div>
+      <div className="w-full max-w-lg bg-gray-900 rounded-3xl py-8 flex flex-col items-center gap-3 relative">
+        {snap.payload ? (
+          <PayloadView payload={snap.payload} />
+        ) : (
+          <div className="text-7xl font-black text-gray-700">…</div>
+        )}
         <div className="text-xs text-gray-500">
           {snap.itemId !== null && !snap.answered
             ? `آیتم ${fa(snap.itemIdx + 1)} از ${fa(snap.totalItems)}`
@@ -395,13 +510,18 @@ export const PilotPage: React.FC<{ onNavigate: (p: string) => void }> = ({ onNav
                 : 'پاسخ ثبت شد'
               : ''}
         </div>
-        {/* timer */}
         <div className="w-4/5 h-2 bg-gray-800 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-150 ${pct > 30 ? 'bg-emerald-500' : 'bg-red-500'}`}
             style={{ width: `${pct}%` }}
           />
         </div>
+        {/* announce toast */}
+        {toast && (
+          <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-500 text-black font-black px-4 py-1.5 rounded-full text-sm shadow-lg animate-pulse">
+            {toast}
+          </div>
+        )}
       </div>
 
       {/* answer buttons */}

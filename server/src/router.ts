@@ -10,6 +10,7 @@
  */
 
 import { submitAnswer, snapshot, type Candidate, type Mode } from './pilot/engine.js';
+import { FAMILY_IDS, type FamilyId } from './pilot/rules.js';
 import { enqueue, getMatch, leave, matchOfPlayer } from './pilot/store.js';
 
 export interface HttpResult {
@@ -42,10 +43,15 @@ function pilotPost(pathname: string, body: Json | null): HttpResult {
     const candidate = str(body.candidate) as Candidate;
     const mode = str(body.mode) as Mode;
     const inject = body.inject === true;
+    const familyRaw = str(body.family) || 'random';
+    const family = familyRaw as FamilyId | 'random';
     if (player.length < 1 || player.length > 24) return json(400, { error: 'bad_player' });
     if (candidate !== 'A' && candidate !== 'B') return json(400, { error: 'bad_candidate' });
     if (mode !== 'solo' && mode !== 'duel') return json(400, { error: 'bad_mode' });
-    const res = enqueue(player, candidate, mode, inject, now);
+    if (family !== 'random' && !FAMILY_IDS.includes(family as FamilyId)) {
+      return json(400, { error: 'bad_family' });
+    }
+    const res = enqueue(player, candidate, mode, inject, now, family);
     if ('error' in res) return json(409, res);
     return json(200, res);
   }

@@ -4,6 +4,7 @@
  */
 
 import { addPlayer, createMatch, setEngineLogger, type Candidate, type Match, type Mode } from './engine.js';
+import type { FamilyId } from './rules.js';
 import { logPilot } from './log.js';
 
 // Server side: every engine event lands in the JSONL pilot log.
@@ -32,6 +33,7 @@ export function enqueue(
   mode: Mode,
   inject: boolean,
   now: number,
+  family?: FamilyId | 'random',
 ): QueueResult | { error: string } {
   prune(now);
   if (byPlayer.has(player)) {
@@ -41,14 +43,14 @@ export function enqueue(
   }
 
   if (mode === 'solo') {
-    const m = createMatch(candidate, 'solo', inject, now);
+    const m = createMatch(candidate, 'solo', inject, now, family);
     addPlayer(m, player, inject, now);
     matches.set(m.id, m);
     byPlayer.set(player, m.id);
     return { matchId: m.id, waiting: false, role: 'solo' };
   }
 
-  const key = `${candidate}:${inject ? 'i' : 'n'}`;
+  const key = `${candidate}:${inject ? 'i' : 'n'}:${family ?? 'random'}`;
   const waitingId = duelQueue.get(key);
   if (waitingId) {
     const m = matches.get(waitingId);
@@ -61,7 +63,7 @@ export function enqueue(
     }
     duelQueue.delete(key);
   }
-  const m = createMatch(candidate, 'duel', inject, now);
+  const m = createMatch(candidate, 'duel', inject, now, family);
   addPlayer(m, player, inject, now);
   matches.set(m.id, m);
   byPlayer.set(player, m.id);
